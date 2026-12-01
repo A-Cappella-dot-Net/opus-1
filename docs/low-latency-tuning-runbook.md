@@ -544,13 +544,79 @@ application, the JVM or the TCP leg.
 - JIT/GC: ex.d is flat for hours; GC is not involved (the one step seen, in d4z, was the
   `InternalTimer` midnight bug, fixed).
 
-**Open hypotheses / next steps**
-- Each kernel hop has a fast and a slow path; the slow hump is about 12–16 µs above the first, which
-  looks like one slow hop rather than two. Candidates: the softirq running inline in `sendto`
-  versus being deferred to `ksoftirqd`; cache effects between the sender and receiver cores.
-  The collector now records this: `softirq-hist.txt` (NET_RX run time and raise-to-entry wait per CPU, inline vs ksoftirqd counts) and the ksoftirqd lines of `summary.txt`.
-- The node0 run (s2z-2) showed the socket hop to the NIC does contribute (about 25% on d32 p99) but is not the cause of the humps.
+**Softirq and ksoftirqd results (s2z-3, sender/receiver on node0 cores 8 and 9)**
+- NET_RX ran **100% inline** on cores 8 and 9 (1.41M and 0.47M runs, none in `ksoftirqd`); only the
+  housekeeping cores 0 and 1 used `ksoftirqd` (about 0.2% of their runs). Deferral is ruled out.
+- Raise-to-entry wait is under 1 µs for 99.99% of runs; run time is 1–3 µs (66% / 28% / 6%), only
+  0.1% at 4 µs or more, max 19 µs. Unimodal, so the softirq is not the source of the humps either.
+- The send syscall is 4–5 µs, unimodal. Send + inline softirq is therefore about 6.5 µs per hop,
+  which is also the spacing of the humps.
+
+**Current hypothesis: head-of-line queueing in the sender thread (not yet tested)**
+- The market-maker sends a Buy and a Sell at the same instant (identical timestamps in the m-cache
+  log). The second message of a pair waits for the first one's send + inline softirq on each hop
+  (about 6.5 µs). With two hops a pair adds 0, 1 or 2 units: three humps about 6.5 µs apart, and
+  about half the samples (first of the pair) in the first hump, which matches the weights.
+- With Onload the send is about 1 µs, so the units collapse into one broad hump (d3z, d4z d32); with
+  IPC there is no syscall at all.
+- Tests, in order of cost:
+  1. Add to the send trace a histogram of the gap between one `sendto` finishing and the next one
+     starting on the same thread. Many starts within about 1 µs of the previous exit = queueing.
+  2. Run the market-maker with one order per tick; if the humps collapse into one, the hypothesis holds.
+  3. Compare the first and second order of a pair directly (timestamps in the lh/mm logs).
+
+**Separate finding: a boot-dependent baseline on duras (not the cause of the humps)**
+- From about Nov 28, every duras run (also the unsteered `d1z-2`) has about 27% of the TCP (`lh d21`)
+  round trips about 8 µs slower (a second hump at 14–16 µs; before: about 2%), and ex.d p50 of
+  about 2.0 µs instead of 1.3–1.7. Stationary within a run, so it is a property of the boot, not of
+  steering or temperature. Steered-vs-unsteered comparisons across boots are not clean; only
+  same-boot pairs are.
+- First evidence on the clock: `turbostat` in `d1x` shows the six busy cores at about **3.93 GHz** (not
+  4.7) with `PkgWatt` 64.9 W = the 65 W long-term limit (`PL1`), `no_turbo=0`, package 77–80 °C. The
+  i7-9700 is power-limited. Whether the fast boots had a higher limit is unknown (no earlier data).
+- Same-boot test: raise `PL1` live and rerun a short d3z (resets on reboot; watch `PkgTmp`, the
+  package is already at 77–80 °C):
+  `echo 80000000 | sudo tee /sys/class/powercap/intel-rapl:0/constraint_0_power_limit_uw`.
+  If ex.d p50 drops from about 2.0 to about 1.4–1.5 µs, the power limit is the cause; the fix is in the BIOS.
+- scorilo (E5-2683 v4, 2.1 GHz base, 3.0 GHz max turbo): the 3000 MHz shown for the hot cores is the
+  requested clock (tickless cores cannot be sampled), not a measurement; use `turbostat` there too.
+
+**Other open items**
+- The node0 run (s2z-2) showed the socket hop to the NIC contributes (about 25% of d32 p99) but is
+  not the cause of the humps.
 - Practical advice meanwhile: use Onload (channels 3/4) or IPC when single-peak latency matters.
+
+## Measurement matrix and run checklist (redo with the fixes: timer midnight bug, GC logs, collector)
+
+Run name = server (d), Aeron channel (1–6), TCP leg (x/y/z). Settings per component:
+
+| Part | Setting |
+|---|---|
+| Channel 1 | `multicast.channel=...|interface=192.168.1.0/24` (stock NIC), `USE_LOOPBACK=0` |
+| Channel 2 | `interface=10.10.10.0/24` (SFC, no Onload), `USE_LOOPBACK=0` |
+| Channel 3 | `interface=10.10.10.0/24`, daemons under Onload: `USE_LOOPBACK=1` (EF_MCAST_SEND=3, HW_LOOP=0) |
+| Channel 4 | same, `USE_LOOPBACK=2` (HW loopback: EF_MCAST_RECV_HW_LOOP=1, EF_CTPIO=0, EF_PIPE=0) |
+| Channel 5 | IPC with Onload daemons: `use.ipc.loopback=true` and `USE_LOOPBACK=3` (EF_PIPE=1, EF_MCAST_SEND=0) |
+| Channel 6 | IPC, plain daemons: `use.ipc.loopback=true`, `USE_LOOPBACK=0` |
+| TCP x | `USE_ONLOAD=0`, lh/exchange `connection.info` = `192.168.1.160:7400` (stock NIC) |
+| TCP y | `USE_ONLOAD=0`, `10.10.10.162:7400` (SFC address, kernel) |
+| TCP z | `USE_ONLOAD=1`, `10.10.10.162:7400` |
+
+Runs to redo on duras: d1x, d1y, d1z, d2z, d3z, d4z, d5z, d6z, d6x, d6y (about 4 h each).
+
+Per run:
+1. Set the three things that must agree: `common/config.properties` (`use.ipc.loopback` and
+   `multicast.channel`), `USE_LOOPBACK`/`USE_ONLOAD` (environment or `setenv.sh`), and the lh/exchange
+   `connection.info` address. Then check the logs of the first minute (env, channel, address) before leaving it.
+2. Restart everything, then start the collector after the daemons so the pid is found:
+   `sudo taskset -c 0,1 ./collect-sysinfo.sh ./sysinfo-<run> 14400 60 < /dev/null > /dev/null 2>&1 &`
+   (`bpftrace`, `turbostat` and root needed; the 14400 s window can run past the exchange 4 h close, see step 3).
+3. **Stop before the 4 h close**: `CONTINUOUS_BK CLOSE` fires 14,400 s after the exchange starts (the
+   close-imbalance events begin about 20 s earlier). Stop the processes at about 3 h 55 min, or drop the
+   last partial interval. Midnight is no longer a problem (InternalTimer fix).
+4. Compare only runs of the same boot; record `turbostat` (Bzy_MHz, PkgWatt) and the power-limit
+   lines of `cpu-freq-start.txt` to detect a power or clock change between boots.
+5. Analyse with p99 (median of intervals, first 5 dropped), and cut rows at any step in ex.d p50.
 
 ## Notes / gotchas
 
