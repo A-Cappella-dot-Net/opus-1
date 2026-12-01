@@ -38,6 +38,8 @@ fixperm
 trap fixperm EXIT
 
 have() { command -v "$1" > /dev/null 2>&1; }
+# turbostat reads model-specific registers
+[ "$(id -u)" = "0" ] && modprobe msr 2> /dev/null
 
 # interfaces other than loopback, and the driver names behind them (used to find their IRQ lines)
 IFACES=$(ls /sys/class/net | grep -v '^lo$')
@@ -55,6 +57,10 @@ IRQ_PATTERN=$(
 	echo "# irq pattern: ${IRQ_PATTERN}"
 	echo "# cpus: $(nproc)"
 	echo "# cmdline: $(cat /proc/cmdline)"
+	# CPU topology: which logical cpus are hyperthread siblings of each other (a busy sibling slows its partner)
+	echo "# topology (CPU NODE SOCKET CORE caches; cpus with the same CORE are hyperthread siblings):"
+	lscpu -e=CPU,NODE,SOCKET,CORE,CACHE 2> /dev/null | sed "s/^/#   /"
+	echo "# thread_siblings_list: $(for c in /sys/devices/system/cpu/cpu[0-9]* ; do echo -n "$(basename $c)=$(cat $c/topology/thread_siblings_list 2> /dev/null) " ; done)"
 } > "${OUT}/info.txt"
 
 for i in ${IFACES} ; do
@@ -114,6 +120,18 @@ snapshot_cpu() {
 	done
 	# a switch away from tsc (watchdog) makes every System.nanoTime() a slow call: steps all measurements at once
 	echo "--- clocksource: $(cat /sys/devices/system/clocksource/clocksource0/current_clocksource 2> /dev/null)"
+	# turbo / power-limit state: a sustained all-core spin load can be held at the base clock by the package power limit
+	for p in intel_pstate/status intel_pstate/no_turbo intel_pstate/max_perf_pct intel_pstate/min_perf_pct ; do
+		[ -r /sys/devices/system/cpu/$p ] && echo "--- $p: $(cat /sys/devices/system/cpu/$p)"
+	done
+	for r in /sys/class/powercap/intel-rapl:[0-9] ; do
+		[ -d "$r" ] || continue
+		echo "--- rapl $(basename $r) $(cat $r/name 2> /dev/null) energy_uj=$(cat $r/energy_uj 2> /dev/null)"
+		for c in $r/constraint_[0-9]_name ; do
+			n=${c%_name}
+			echo "    $(cat $c) limit_uw=$(cat ${n}_power_limit_uw 2> /dev/null) window_us=$(cat ${n}_time_window_us 2> /dev/null)"
+		done
+	done
 	echo "--- throttling counters (cumulative)"
 	grep -H . /sys/devices/system/cpu/cpu[0-9]*/thermal_throttle/*_throttle_count 2> /dev/null
 }
@@ -237,6 +255,10 @@ while [ ${STOP} -eq 0 ] ; do
 	# frequency and temperature every sample (cheap); lets us see drift or throttling during the run
 	snapshot_cpu > "${S}.cpu" 2>&1
 	snapshot_ksoftirqd > "${S}.ksoftirqd" 2>&1
+	# measured (not requested) frequency per cpu, package power and temperature; needs root, turbostat and the msr module
+	if [ "$(id -u)" = "0" ] && have turbostat ; then
+		turbostat --quiet --interval 1 --num_iterations 1 --show CPU,Avg_MHz,Busy%,Bzy_MHz,TSC_MHz,PkgTmp,PkgWatt > "${S}.turbostat" 2>&1
+	fi
 	# keep ownership current, so even a killed (-9) run leaves removable files
 	[ "$(id -u)" = "0" ] && [ -n "${SUDO_USER}" ] && chown "${SUDO_USER}:" "${S}".* 2> /dev/null
 
@@ -315,6 +337,11 @@ SECS=$(( $(date -d "$(basename ${LAST} .interrupts | sed 's/_/ /;s/\(....\)\(..\
 	echo
 	echo "NET_RX softirq trace (softirq-hist.txt): runs inline vs in ksoftirqd, per cpu, and the slowest run in ns:"
 	grep -E '^@net_rx_(inline|in_ksoftirqd|run_max_ns)\[' "${OUT}/softirq-hist.txt" 2> /dev/null || head -1 "${OUT}/softirq-hist.txt" 2> /dev/null
+	echo
+	echo "turbostat, first and last sample (Bzy_MHz = measured clock while busy; PkgWatt/PkgTmp = package power and temperature):"
+	for t in "$(ls "${OUT}/samples"/*.turbostat 2> /dev/null | head -1)" "$(ls "${OUT}/samples"/*.turbostat 2> /dev/null | tail -1)" ; do
+		[ -n "${t}" ] && { echo "-- $(basename ${t})"; cat "${t}"; }
+	done
 	echo
 	echo "CPU time per core during the window (percent; busy = everything but idle/iowait):"
 	awk 'NR==FNR { if ($1 ~ /^cpu[0-9]/) for(i=2;i<=9;i++) b[$1,i]=$i; next }
