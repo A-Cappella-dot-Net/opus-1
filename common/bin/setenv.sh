@@ -30,7 +30,7 @@ echo "GC_ARGS = $GC_ARGS"
 
 # Onload acceleration for the LH<->exchange TCP leg (used by lh and exchange start.sh).
 # Set USE_ONLOAD=0 (from the environment) to start without Onload (plain-kernel baseline for A/B).
-USE_ONLOAD=${USE_ONLOAD:-1}
+USE_ONLOAD=${USE_ONLOAD:-0}
 export USE_ONLOAD
 
 # Loopback mode (used by daemons-aeron start.sh; can be overridden from the environment):
