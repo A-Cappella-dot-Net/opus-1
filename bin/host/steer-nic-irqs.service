@@ -1,0 +1,12 @@
+[Unit]
+Description=Pin NIC IRQs to housekeeping cores 0-1
+# stock NIC is eno1 on duras and enp0s25 on scorilo; ordering on a device that does not exist is harmless
+After=sys-subsystem-net-devices-sfc1.device sys-subsystem-net-devices-eno1.device sys-subsystem-net-devices-enp0s25.device
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/steer-nic-irqs.sh
+
+[Install]
+WantedBy=multi-user.target

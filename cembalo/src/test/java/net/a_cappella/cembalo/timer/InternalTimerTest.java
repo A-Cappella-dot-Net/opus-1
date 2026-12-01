@@ -29,6 +29,9 @@ import static net.a_cappella.cembalo.constants.Operation.ONLY_NEW;
 import static net.a_cappella.cembalo.constants.Operation.OPEN;
 //import static org.junit.Assert.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
+
+import java.time.Duration;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -216,6 +219,74 @@ public class InternalTimerTest {
 
 
 
+
+    private static final long SECOND = 1_000_000_000L;
+
+    private static long secondsOfDay(int h, int m, int s) {
+        return h * 3600L + m * 60L + s;
+    }
+
+    @Test
+    public void fineTuneNanosTest() {
+        long now = secondsOfDay(10, 0, 0) * SECOND;
+
+        // event a few milliseconds ahead: spin exactly that long
+        assertEquals(5_000_000L, InternalTimer.fineTuneNanos(secondsOfDay(10, 0, 0), now - 5_000_000L));
+        // event already due: no spinning
+        assertEquals(0L, InternalTimer.fineTuneNanos(secondsOfDay(10, 0, 0), now));
+        assertEquals(0L, InternalTimer.fineTuneNanos(secondsOfDay(9, 59, 0), now));
+        // event far ahead: capped, never more than 1s
+        assertEquals(SECOND, InternalTimer.fineTuneNanos(secondsOfDay(10, 0, 20), now));
+        assertEquals(SECOND, InternalTimer.fineTuneNanos(secondsOfDay(18, 0, 0), now));
+    }
+
+    @Test
+    public void fineTuneNanosPastMidnightTest() {
+        // The d4z failure: the exchange started at 21:49, the close auction was scheduled 4h later, i.e. at second
+        // 92960 of "the day" (01:49:20 the next day). With the clock already past midnight the old loop compared
+        // nanoOfDay against 92960e9 and never finished.
+        long closeAuction = secondsOfDay(21, 49, 20) + 4 * 3600;
+        assertEquals(secondsOfDay(25, 49, 20), closeAuction);
+
+        long now = secondsOfDay(1, 49, 20) * SECOND - 2_000_000L; // 2 ms before the event, after midnight
+        assertEquals(2_000_000L, InternalTimer.fineTuneNanos(closeAuction, now));
+        assertEquals(0L, InternalTimer.fineTuneNanos(closeAuction, secondsOfDay(1, 49, 21) * SECOND));
+        assertEquals(SECOND, InternalTimer.fineTuneNanos(closeAuction, secondsOfDay(1, 49, 0) * SECOND));
+
+        // event just after midnight, clock still just before it
+        assertEquals(3_000_000L, InternalTimer.fineTuneNanos(24 * 3600, 24 * 3600 * SECOND - 3_000_000L));
+        assertEquals(3_000_000L, InternalTimer.fineTuneNanos(0, 24 * 3600 * SECOND - 3_000_000L));
+        // event just before midnight, clock already after it: already due
+        assertEquals(0L, InternalTimer.fineTuneNanos(24 * 3600 - 1, 1_000_000L));
+    }
+
+    @Test
+    public void fineTuneDelayReturnsTest() {
+        long nowSeconds = java.time.LocalTime.now().toSecondOfDay();
+        // None of these may hang. Before the fix an event beyond 24h of day (or far away) never finished.
+        assertTimeoutPreemptively(Duration.ofSeconds(5), () -> {
+            InternalTimer.fineTuneDelay(nowSeconds - 10);          // in the past
+            InternalTimer.fineTuneDelay(nowSeconds + 86_400 + 60); // a minute ahead, beyond 24h
+            InternalTimer.fineTuneDelay(nowSeconds + 3600);        // an hour ahead: capped
+        });
+    }
+
+    @Test
+    public void fineTuneDelayWaitsForEventTest() {
+        // an event about 50 ms ahead: waits for it (the 1s cap is not reached)
+        long nowNanos = java.time.LocalTime.now().toNanoOfDay();
+        long eventNanos = nowNanos + 50_000_000L;
+        long eventSeconds = eventNanos / SECOND + 1; // next whole second, at most ~1s ahead
+        long expectedWaitNanos = eventSeconds * SECOND - nowNanos;
+        long t0 = System.nanoTime();
+        InternalTimer.fineTuneDelay(eventSeconds);
+        long waited = System.nanoTime() - t0;
+        // never earlier than the event, and not much later (generous upper bound for slow CI machines)
+        org.junit.jupiter.api.Assertions.assertTrue(waited >= expectedWaitNanos - 5_000_000L,
+                "waited " + waited + "ns, expected about " + expectedWaitNanos);
+        org.junit.jupiter.api.Assertions.assertTrue(waited < expectedWaitNanos + 500_000_000L,
+                "waited " + waited + "ns, expected about " + expectedWaitNanos);
+    }
 
     private List<TimeAndMessages> start(long startAt, List<TimeAndMessages> timesAndMessages) {
         List<TimeAndMessages> result = new ArrayList<>();

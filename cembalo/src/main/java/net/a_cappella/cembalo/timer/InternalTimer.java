@@ -99,11 +99,38 @@ public class InternalTimer {
         return eventTimes;
     }
 
-    private void fineTuneDelay(long expectedTimeSeconds) {
-        long expectedTimeNanos = expectedTimeSeconds * 1_000_000_000;
-        long nowNanos = LocalTime.now().toNanoOfDay();
-        while (nowNanos < expectedTimeNanos) {
-            nowNanos = LocalTime.now().toNanoOfDay();
+    private static final long NANOS_PER_SECOND = 1_000_000_000L;
+    private static final long NANOS_PER_DAY = 86_400L * NANOS_PER_SECOND;
+    // fine tuning only covers the last moments before an event: never spin for longer than this
+    private static final long MAX_FINE_TUNE_NANOS = NANOS_PER_SECOND;
+
+    /**
+     * Nanoseconds to busy-wait for an event at the given time of day, 0 if it is already due. The event time is in
+     * seconds and may be beyond 24h when the schedule runs past midnight, so it is reduced modulo one day. The result
+     * is capped: an event that is far away (wrapped clock, wrong schedule) must not keep this non-daemon thread
+     * spinning forever.
+     */
+    static long fineTuneNanos(long expectedTimeSeconds, long nowNanosOfDay) {
+        long expectedNanosOfDay = (expectedTimeSeconds * NANOS_PER_SECOND) % NANOS_PER_DAY;
+        long remainingNanos = expectedNanosOfDay - nowNanosOfDay;
+        // the difference is meant to be small; bring it into (-12h, +12h] across the midnight boundary
+        if (remainingNanos > NANOS_PER_DAY / 2) {
+            remainingNanos -= NANOS_PER_DAY;
+        } else if (remainingNanos <= -NANOS_PER_DAY / 2) {
+            remainingNanos += NANOS_PER_DAY;
+        }
+        return Math.max(0, Math.min(remainingNanos, MAX_FINE_TUNE_NANOS));
+    }
+
+    /** Busy-waits until the given time of day (see {@link #fineTuneNanos}). */
+    static void fineTuneDelay(long expectedTimeSeconds) {
+        long nanos = fineTuneNanos(expectedTimeSeconds, LocalTime.now().toNanoOfDay());
+        if (nanos <= 0) {
+            return; // already due
+        }
+        long deadline = System.nanoTime() + nanos;
+        while (System.nanoTime() - deadline < 0) {
+            Thread.onSpinWait();
         }
     }
 

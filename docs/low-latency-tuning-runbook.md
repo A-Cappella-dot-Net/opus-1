@@ -123,6 +123,24 @@ number from `/proc/interrupts`:
 echo 0-1 | sudo tee /proc/irq/<IRQ>/smp_affinity_list
 ```
 
+The `echo` above is lost at reboot. On duras and scorilo, make it persistent with the systemd oneshot in
+`bin/host/` (covers `sfc0`/`sfc1` and the stock NIC: `eno1` on duras, `enp0s25` on scorilo; on scorilo it also disables the older `steer-sfc-irqs` service; installs and enables without starting, so a
+running test is not disturbed):
+```bash
+sudo bin/host/install-steer-nic-irqs.sh
+sudo systemctl start steer-nic-irqs     # optional: apply now
+```
+Verify after a reboot, under traffic (queues only migrate on their next interrupt):
+```bash
+systemctl status steer-nic-irqs
+for irq in $(grep -E 'sfc[01]|eno1|enp0s25' /proc/interrupts | awk -F: '{print $1}' | tr -d ' '); do
+  echo "irq $irq affinity=$(cat /proc/irq/$irq/smp_affinity_list) effective=$(cat /proc/irq/$irq/effective_affinity_list)"
+done
+```
+Without it, the boot-time default spreads NIC queues across all cores: in the Nov 28 boot the
+`sfc1` TX-completion queue and all `eno1` interrupts landed on core 7 with the Aeron media
+driver's spinner.
+
 Restrict unbound/writeback workqueues to housekeeping (suppresses the dm/block
 kworker ticks seen on duras); `3` = 0b11 = CPUs 0,1:
 ```bash
@@ -192,8 +210,8 @@ Onload TCP loopback accel is enabled.
   than fighting the old TuneD's `[bootloader]` integration, which wasn't injecting
   `$tuned_params`).
 - `sudo systemctl disable --now irqbalance` — persistent (survives reboot).
-- **sfc IRQ steering via a systemd oneshot** (chosen over a TuneD `[script]` — more
-  deterministic ordering, independent of TuneD). Steers all 64 `sfc0`/`sfc1` IRQs to
+- **sfc IRQ steering via a systemd oneshot** (superseded 2026-12-01 by `bin/host/steer-nic-irqs`, which also covers the stock NIC `enp0s25`; same design) (chosen over a TuneD `[script]` — more
+  deterministic ordering, independent of TuneD). Steers all `sfc0`/`sfc1` IRQs (34 counted on 2026-12-01 in the 7.0 kernel; not 64) to
   node0 housekeeping cores 0–1:
 
   `/usr/local/sbin/steer-sfc-irqs.sh`:
@@ -491,6 +509,48 @@ cores 0/1 — see the scorilo IRQ-steering caveat), and the Aeron logs show the 
 endpoint connected.
 
 ---
+
+## Multi-modal `lh d32` with kernel multicast — what we tried (status 2026-12-01)
+
+**Symptom.** With Aeron multicast through the kernel (channels 1 and 2: stock NIC or SFC without
+Onload), the `lh d32` distribution (two translations + two Aeron hops) is not a single peak:
+about 18–25 µs, a dip near 29–31 µs, and a second hump at 34–36 µs (merged over a run it shows
+three peaks and two valleys at about 18, 24 and 34 µs on scorilo; two main humps on duras). The
+shape is visible in single intervals, so it is not an artefact of merging. Caveat for reading the
+histograms: each interval's 99% zoom block has 10 bins about 3.4 µs wide, so peak positions are
+only good to about ±2 µs.
+
+**Where it does not occur.** Onload multicast (channels 3 and 4: d32 p99 about 13–15 µs, single
+peak) and IPC (about 11 µs). So it comes from the kernel UDP multicast path, not from the
+application, the JVM or the TCP leg.
+
+| # | What we tried | Result |
+|---|---|---|
+| 1 | Onload on the Aeron daemons (channels 3 and 4) | **Removes it.** d32 p99 about 13–15 µs, unimodal. This is the working remedy. |
+| 2 | Persistent NIC IRQ steering to cores 0–1 on duras (`bin/host/steer-nic-irqs.*`), and later on scorilo incl. the stock NIC `enp0s25` | Reduces severity (d2z p99 48.6 → 40.6 µs on the same `sfc1` path) but the peaks stay. In the unsteered boot of Nov 28 the NIC queues shared the media-driver core and made it worse. |
+| 3 | Explicit multicast `interface=` in the channel | Needed for reproducibility only: without it the NIC the kernel picks for 224.0.1.1 depends on boot-time routing. Does not change the shape. |
+| 4 | Dedicated media-driver threads (conductor 7, sender 26, receiver 27 on scorilo; `threading.mode=dedicated` and `pin.conductor/sender/receiver.to.cpu` in `daemons-aeron/config/config-170.properties`) | Peaks **remain** (s1z-2: d32 p99 46.3 µs vs 62.3 unsteered/shared; s2z: 50.5 µs). Sender and receiver are on node1 here. |
+| 5 | Same, with sender and receiver on node0 (cores 8 and 9 isolated, `pin.sender.to.cpu=8`, `pin.receiver.to.cpu=9`) | s2z-2: d32 p99 50.4 → 36.8 µs, p50 25.1 → 17.2 µs, `sendto` tail (≥7 µs) 10× smaller. Still three humps, but lower and tighter: about 15, 22 and 28.5 µs (about 6.5 µs apart, equal spacing as expected for two hops each with an occasional penalty), vs 18, 24 and 34–36 µs on node1. **Socket placement matters; modality remains.** |
+| 6 | bpftrace of the driver's `sendto`/`sendmsg`/`sendmmsg` (collector `sendto-hist.txt`) | Send takes 4–6 µs for about 90% of calls, 8 µs or more for about 2%, max 25 µs; receiver about 5 µs. **Unimodal.** The hypothesis "a send blocks the shared thread and delays the other direction" is rejected. |
+
+**Evidence collected that rules out other causes**
+- C-states: only cores 0 and 1 idle, and nothing latency-critical runs there (the loopback receive
+  runs inline in `sendto`, on the sender/receiver core: `NET_RX` softirqs counted on core 7 on duras
+  and on cores 26 and 27 on scorilo, with 17–25% sys time on those cores).
+- Interrupt coalescing: the multicast loopback does not use NIC RX interrupts; `sfc1` fires about
+  100 RX interrupts per 4 h.
+- CPU frequency and temperature: hot cores at 3000 MHz throughout; 60 → 76 °C over 4 h with no change.
+- Clocksource: `tsc` in every sample; no clocksource or thermal messages in the kernel log.
+- JIT/GC: ex.d is flat for hours; GC is not involved (the one step seen, in d4z, was the
+  `InternalTimer` midnight bug, fixed).
+
+**Open hypotheses / next steps**
+- Each kernel hop has a fast and a slow path; the slow hump is about 12–16 µs above the first, which
+  looks like one slow hop rather than two. Candidates: the softirq running inline in `sendto`
+  versus being deferred to `ksoftirqd`; cache effects between the sender and receiver cores.
+  The collector now records this: `softirq-hist.txt` (NET_RX run time and raise-to-entry wait per CPU, inline vs ksoftirqd counts) and the ksoftirqd lines of `summary.txt`.
+- The node0 run (s2z-2) showed the socket hop to the NIC does contribute (about 25% on d32 p99) but is not the cause of the humps.
+- Practical advice meanwhile: use Onload (channels 3/4) or IPC when single-peak latency matters.
 
 ## Notes / gotchas
 

@@ -28,9 +28,14 @@
         <property name="conductorIdleStrategy" value="${conductor.idle.strategy}"/>
         <property name="receiverIdleStrategy" value="${receiver.idle.strategy}"/>
         <property name="senderIdleStrategy" value="${sender.idle.strategy}"/>
-        <property name="threadingMode" value="${threading.mode}"/>
 
-        <property name="pinToCpu" value="${pin.driver.to.cpu}"/>
+        <property name="threadingMode" value="${threading.mode}"/>
+        <property name="pinSharedToCpu" value="${pin.shared.to.cpu}"/>
+        <property name="pinConductorToCpu" value="${pin.conductor.to.cpu}"/>
+        <property name="pinSharedNetworkToCpu" value="${pin.shared.network.to.cpu}"/>
+        <property name="pinSenderToCpu" value="${pin.sender.to.cpu}"/>
+        <property name="pinReceiverToCpu" value="${pin.receiver.to.cpu}"/>
+
         <property name="useVotedQuorumStr" value="${use.votedquorum}"/>
 
         <constructor-arg index="0" ref="msgCoder" />

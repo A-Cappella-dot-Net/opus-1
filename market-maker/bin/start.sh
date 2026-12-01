@@ -71,7 +71,7 @@ LOG_NAME="${APP_HOME}/logs/${APP_NAME}${INSTANCE}-${CURRENT_DATE}.log"
 
 GC_LOG_NAME="${APP_HOME}/logs/${APP_NAME}${INSTANCE}-${CURRENT_DATE}-gc.log"
 
-VM_ARGS="-Dinstance=${INSTANCE} -Xms${HEAP_SIZE} -Xmx${HEAP_SIZE} ${GC_ARGS}${GC_LOG_NAME}"
+VM_ARGS="-Dinstance=${INSTANCE} -Xms${HEAP_SIZE} -Xmx${HEAP_SIZE} ${GC_ARGS}${GC_LOG_NAME}${GC_LOG_OPTS}"
 
 CLASSPATH=${APP_HOME}/app:${APP_HOME}/lib/*:${APP_HOME}/lib/dependencies/*
 
