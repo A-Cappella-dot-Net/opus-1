@@ -257,7 +257,7 @@ while [ ${STOP} -eq 0 ] ; do
 	snapshot_ksoftirqd > "${S}.ksoftirqd" 2>&1
 	# measured (not requested) frequency per cpu, package power and temperature; needs root, turbostat and the msr module
 	if [ "$(id -u)" = "0" ] && have turbostat ; then
-		turbostat --quiet --interval 1 --num_iterations 1 --show CPU,Avg_MHz,Busy%,Bzy_MHz,TSC_MHz,PkgTmp,PkgWatt > "${S}.turbostat" 2>&1
+		turbostat --quiet --interval 1 --num_iterations 1 --show CPU,Avg_MHz,Busy%,Bzy_MHz,TSC_MHz,SMI,PkgTmp,PkgWatt > "${S}.turbostat" 2>&1
 	fi
 	# keep ownership current, so even a killed (-9) run leaves removable files
 	[ "$(id -u)" = "0" ] && [ -n "${SUDO_USER}" ] && chown "${SUDO_USER}:" "${S}".* 2> /dev/null
@@ -313,7 +313,7 @@ SECS=$(( $(date -d "$(basename ${LAST} .interrupts | sed 's/_/ /;s/\(....\)\(..\
 	done
 	echo "hottest temperature in first/last sample:"
 	for f in cpu-freq-start cpu-freq-end ; do
-		echo "${f}: $(grep -oE '[0-9]+(\.[0-9]+)?(°C|C)' "${OUT}/${f}.txt" | sort -n | tail -1)"
+		echo "${f}: $(grep -oE '[0-9]+(\.[0-9]+)?(Â°C|C)' "${OUT}/${f}.txt" | sort -n | tail -1)"
 	done
 	echo
 	echo "NIC interrupts per CPU during the window (cpu:count, nonzero only):"
