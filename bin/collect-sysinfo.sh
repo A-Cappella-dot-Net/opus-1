@@ -137,6 +137,38 @@ snapshot_cpu() {
 }
 snapshot_cpu > "${OUT}/cpu-freq-start.txt" 2>&1
 
+# ---- why the clock is held below the request: MSR_CORE_PERF_LIMIT_REASONS (0x64f) ----------------------
+# Low 16 bits = reasons active right now, high 16 bits = sticky log since the last clear. Read on every CPU each
+# sample; the log is cleared at start so the end value covers this run only (CLEAR_LIMITS=0 keeps it).
+# Needs root and msr-tools (rdmsr/wrmsr); skipped otherwise. Decoded in summary.txt.
+LIMITS=0
+if [ "$(id -u)" = "0" ] && have rdmsr ; then
+	LIMITS=1
+fi
+snapshot_limits() {
+	[ ${LIMITS} -eq 1 ] || return
+	# rdmsr -a prints either the bare value or "CPU n: value", depending on the msr-tools version
+	rdmsr -a -0 0x64f 2>&1 | awk '{c = NR-1; if ($1 == "CPU") { c = $2; sub(/:/, "", c) } v = $NF; sub(/^0x/, "", v); printf "cpu%s 0x%s\n", c, v}'
+}
+decode_limits() {
+	# $1 = hex value; prints the active and logged reasons
+	local v=$(( $1 )) names=( [0]=PROCHOT [1]=Thermal [4]=ResidencyStateRegulation [5]=RunningAvgThermalLimit [6]=VRThermAlert [7]=VRThermDesignCurrent [8]=Other/electrical [10]=PL1 [11]=PL2 [12]=MaxTurboLimit [13]=TurboTransitionAttenuation )
+	local act="" log="" b
+	for b in "${!names[@]}" ; do
+		(( (v >> b) & 1 )) && act="${act} ${names[$b]}"
+		(( (v >> (b + 16)) & 1 )) && log="${log} ${names[$b]}"
+	done
+	echo "active:${act:- none}  |  logged during run:${log:- none}"
+}
+if [ ${LIMITS} -eq 1 ] ; then
+	snapshot_limits > "${OUT}/limits-start.txt"
+	if [ "${CLEAR_LIMITS:-1}" != "0" ] ; then
+		wrmsr -a 0x64f 0 2>> "${OUT}/limits-start.txt" && echo "# log cleared $(date '+%F %T')" >> "${OUT}/limits-start.txt"
+	fi
+else
+	echo "limit reasons skipped: needs root and msr-tools (sudo apt install msr-tools)" > "${OUT}/limits-start.txt"
+fi
+
 snapshot_threads() {
 	# psr = core the thread last ran on; allowed = its taskset affinity
 	for pid in $(pgrep -f 'net.a_cappella|aeron|java') ; do
@@ -255,9 +287,10 @@ while [ ${STOP} -eq 0 ] ; do
 	# frequency and temperature every sample (cheap); lets us see drift or throttling during the run
 	snapshot_cpu > "${S}.cpu" 2>&1
 	snapshot_ksoftirqd > "${S}.ksoftirqd" 2>&1
+	snapshot_limits > "${S}.limits" 2>&1
 	# measured (not requested) frequency per cpu, package power and temperature; needs root, turbostat and the msr module
 	if [ "$(id -u)" = "0" ] && have turbostat ; then
-		turbostat --quiet --interval 1 --num_iterations 1 --show CPU,Avg_MHz,Busy%,Bzy_MHz,TSC_MHz,SMI,PkgTmp,PkgWatt > "${S}.turbostat" 2>&1
+		turbostat --quiet --interval 1 --num_iterations 1 --show CPU,Avg_MHz,Busy%,Bzy_MHz,TSC_MHz,SMI,CoreTmp,PkgTmp,PkgWatt > "${S}.turbostat" 2>&1
 	fi
 	# keep ownership current, so even a killed (-9) run leaves removable files
 	[ "$(id -u)" = "0" ] && [ -n "${SUDO_USER}" ] && chown "${SUDO_USER}:" "${S}".* 2> /dev/null
@@ -289,6 +322,7 @@ fi
 snapshot_irq_affinity > "${OUT}/irq-affinity-end.txt"
 snapshot_net > "${OUT}/net-end.txt"
 snapshot_cpu > "${OUT}/cpu-freq-end.txt" 2>&1
+snapshot_limits > "${OUT}/limits-end.txt" 2>&1
 snapshot_threads > "${OUT}/threads-end.txt" 2>&1
 
 # ---- summary: first vs last sample ----------------------------------------------------------
@@ -337,6 +371,27 @@ SECS=$(( $(date -d "$(basename ${LAST} .interrupts | sed 's/_/ /;s/\(....\)\(..\
 	echo
 	echo "NET_RX softirq trace (softirq-hist.txt): runs inline vs in ksoftirqd, per cpu, and the slowest run in ns:"
 	grep -E '^@net_rx_(inline|in_ksoftirqd|run_max_ns)\[' "${OUT}/softirq-hist.txt" 2> /dev/null || head -1 "${OUT}/softirq-hist.txt" 2> /dev/null
+	echo
+	echo "Clock limit reasons (MSR 0x64f), end of run, per distinct value over the CPUs:"
+	if [ ${LIMITS} -eq 1 ] && [ -s "${OUT}/limits-end.txt" ] ; then
+		awk '{print $2}' "${OUT}/limits-end.txt" | sort | uniq -c | while read n v ; do
+			echo "  ${n} cpu(s) ${v}: $(decode_limits ${v})"
+		done
+		echo "  first sample in which each logged reason appears (cpu3):"
+		seen=0
+		for s in $(ls "${OUT}/samples"/*.limits 2>/dev/null) ; do
+			v=$(awk '$1=="cpu3" {print $2}' "${s}")
+			[ -n "${v}" ] || continue
+			hi=$(( (v >> 16) & 0xffff ))
+			new=$(( hi & ~seen ))
+			if [ ${new} -ne 0 ] ; then
+				echo "    $(basename ${s} .limits): $(decode_limits $(( new << 16 )) | sed 's/.*logged during run://')"
+				seen=$(( seen | hi ))
+			fi
+		done
+	else
+		head -1 "${OUT}/limits-start.txt" 2> /dev/null
+	fi
 	echo
 	echo "turbostat, first and last sample (Bzy_MHz = measured clock while busy; PkgWatt/PkgTmp = package power and temperature):"
 	for t in "$(ls "${OUT}/samples"/*.turbostat 2> /dev/null | head -1)" "$(ls "${OUT}/samples"/*.turbostat 2> /dev/null | tail -1)" ; do
