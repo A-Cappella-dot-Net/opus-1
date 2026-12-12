@@ -860,7 +860,18 @@ Per run:
    last partial interval. Midnight is no longer a problem (InternalTimer fix).
 4. Compare only runs of the same boot; record `turbostat` (Bzy_MHz, PkgWatt) and the power-limit
    lines of `cpu-freq-start.txt` to detect a power or clock change between boots.
-5. Analyse with p99 (median of intervals, first 5 dropped), and cut rows at any step in ex.d p50.
+5. Analyse with p99 (median of intervals, first 6 dropped; with `warmup.count=6000` in `common/config.properties` the warm-up is already
+   discarded in the application), and cut rows at any step in ex.d p50. Since Dec 6 every process also writes the complete interval
+   histograms to `logs/<reporter>-<time>.hlog` (HdrHistogram log, nanoseconds, any percentile or merge computed offline); report them with
+   `python bin/hlog-report.py RUN_DIR -o report.html` (tables, percentile curves, latency distribution, per-interval stability; no dependencies).
+   The end of the warm-up is detected per metric from the per-interval p50/p90/p99 (typically 50–85 min), so no fixed row count is needed.
+   Runs whose processes are split over duras and scorilo (for example `ds1y`: lh, market-maker and the driver on duras, the exchange on
+   scorilo; the TCP leg between hosts goes to scorilo's `192.168.1.170` for x or `10.10.10.172` for y) keep each host's logs in its own folder,
+   `logs-<run>-d` and `logs-<run>-s`; both scripts take the common name `<run>` and merge the folders, whichever processes each holds.
+   To put the same metric of several runs into one graph use `python bin/hlog-compare.py COMBOS.txt --root C:/temp -o compare.html`
+   (combinations as `lh.d32: d3z d5z`, see `bin/hlog-combos.example.txt`; the percentile curves are not cut off at the tail, the latency-distribution axis runs from the minimum to 1.15 x p95 of the slowest run).
+   **Decision (Dec 10):** in both scripts the percentile and latency-distribution graphs use post-warm-up samples only; including the
+   warm-up in the percentile graph was tried and rolled back. Only the stability-over-time graphs show the warm-up.
 
 ## Notes / gotchas
 
