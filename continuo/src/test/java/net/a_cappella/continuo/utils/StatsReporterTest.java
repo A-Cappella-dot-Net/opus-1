@@ -44,7 +44,7 @@ public class StatsReporterTest {
 
     @Test
     public void writesEveryIntervalHistogramToTheHdrHistogramLog() throws Exception {
-        // also serves as the sample input of bin/hlog-report.py (build/hlog-sample/lh/sample.hlog)
+        // also serves as the sample input of tools/hlog-report.py in the opus-1-results repository (build/hlog-sample/lh/sample.hlog)
         File dir = new File("build/hlog-sample/lh");
         assertTrue(dir.isDirectory() || dir.mkdirs());
         File file = new File(dir, "sample.hlog");
