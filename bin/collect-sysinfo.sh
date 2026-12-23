@@ -5,12 +5,16 @@
 # placement and rates, softirq load, per-core CPU time, interrupt coalescing,
 # idle states, and which threads run on which cores.
 #
+# WARNING: this collector slows down what it measures. Do NOT run it during measurement runs; use it
+# only for separate diagnostic runs. Seen on duras (2026-12-05, back-to-back runs): with the collector
+# ex.d p50 was 2.1 us and 27% of lh d21 was above 12.5 us; without it, 1.45 us and 2%.
+#
 # Usage: collect-sysinfo.sh outDir {durationSeconds {intervalSeconds}}
 #   outDir           directory to write into (created if missing)
 #   durationSeconds  stop after this long (default: run until SIGINT/SIGTERM)
 #   intervalSeconds  sampling period (default: 60)
 #
-# Start it right after the experiment starts, e.g.
+# For a diagnostic run, start it right after the experiment starts, e.g.
 #   nohup bin/collect-sysinfo.sh ~/sysinfo-d1z 14400 60 > /dev/null 2>&1 &
 # Run as root for the full picture (ethtool -c, cpupower, IRQ affinity, bpftrace of the
 # media driver send syscalls: needs the daemons running; TRACE_SEND=0 disables, AERON_PID overrides the pid;
