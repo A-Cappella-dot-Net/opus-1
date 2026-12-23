@@ -1,3 +1,10 @@
+// The node plugin brings Jackson 2.14.2, which has known vulnerabilities. Drop this once a plugin release does not.
+buildscript {
+    dependencies {
+        classpath(platform("com.fasterxml.jackson:jackson-bom:2.18.13"))
+    }
+}
+
 plugins {
     id("buildlogic.java-library-conventions")
     id("com.github.node-gradle.node") version "7.0.2"
