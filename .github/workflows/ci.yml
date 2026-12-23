@@ -22,3 +22,22 @@ jobs:
 
       - name: Run tests
         run: ./gradlew test
+
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: |
+            **/build/reports/tests/
+            **/build/test-results/
+          if-no-files-found: ignore
+
+  shellcheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # errors only for now; lower the severity once the existing warnings are cleaned up
+      - name: Run ShellCheck
+        run: git ls-files -z '*.sh' | xargs -0 shellcheck --severity=error
