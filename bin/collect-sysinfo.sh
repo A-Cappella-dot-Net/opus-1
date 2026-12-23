@@ -383,7 +383,8 @@ SECS=$(( $(date -d "$(basename ${LAST} .interrupts | sed 's/_/ /;s/\(....\)\(..\
 		done
 		echo "  first sample in which each logged reason appears (cpu3):"
 		seen=0
-		for s in $(ls "${OUT}/samples"/*.limits 2>/dev/null) ; do
+		for s in "${OUT}/samples"/*.limits ; do
+			[ -e "${s}" ] || continue
 			v=$(awk '$1=="cpu3" {print $2}' "${s}")
 			[ -n "${v}" ] || continue
 			hi=$(( (v >> 16) & 0xffff ))
