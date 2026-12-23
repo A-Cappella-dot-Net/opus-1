@@ -172,10 +172,6 @@ public class AeronSerializer implements PrestoSerializer {
             _subIpc_5 = _aeron.addSubscription(_ipcChannel, _subStream+5);
             _subIpc_6 = _aeron.addSubscription(_ipcChannel, _subStream+6);
 
-            _assemblerIpc_4 = new FragmentAssembler(new RequestFragmentHandler(true, _pubIpc_0));
-            _assemblerIpc_5 = new FragmentAssembler(new RequestFragmentHandler(true, _pubIpc_1));
-            _assemblerIpc_6 = new FragmentAssembler(new RequestFragmentHandler(true, _pubIpc_2));
-
             _subIpc_0 = _aeron.addSubscription(_ipcChannel, _subStream);
             _subIpc_1 = _aeron.addSubscription(_ipcChannel, _subStream+1);
             _subIpc_2 = _aeron.addSubscription(_ipcChannel, _subStream+2);
@@ -194,9 +190,21 @@ public class AeronSerializer implements PrestoSerializer {
         _subMct_5 = _aeron.addSubscription(_channel, _subStream+15);
         _subMct_6 = _aeron.addSubscription(_channel, _subStream+16);
 
-        _assemblerMct_4 = new FragmentAssembler(new RequestFragmentHandler(false, _pubMct_0));
-        _assemblerMct_5 = new FragmentAssembler(new RequestFragmentHandler(false, _pubMct_1));
-        _assemblerMct_6 = new FragmentAssembler(new RequestFragmentHandler(false, _pubMct_2));
+        // A request arrives over one transport only (IPC from this machine, the network from others), but the
+        // serialized message has to reach subscribers on both, so a handler does not depend on where it came from.
+        RequestFragmentHandler handler_4 = new RequestFragmentHandler(_pubIpc_0, _pubMct_0);
+        RequestFragmentHandler handler_5 = new RequestFragmentHandler(_pubIpc_1, _pubMct_1);
+        RequestFragmentHandler handler_6 = new RequestFragmentHandler(_pubIpc_2, _pubMct_2);
+
+        if (_useIpcLoopback) {
+            _assemblerIpc_4 = new FragmentAssembler(handler_4);
+            _assemblerIpc_5 = new FragmentAssembler(handler_5);
+            _assemblerIpc_6 = new FragmentAssembler(handler_6);
+        }
+
+        _assemblerMct_4 = new FragmentAssembler(handler_4);
+        _assemblerMct_5 = new FragmentAssembler(handler_5);
+        _assemblerMct_6 = new FragmentAssembler(handler_6);
 
         _subMct_0 = _aeron.addSubscription(_channel, _subStream+10);
         _subMct_1 = _aeron.addSubscription(_channel, _subStream+11);
@@ -329,12 +337,12 @@ public class AeronSerializer implements PrestoSerializer {
     }
 
     public class RequestFragmentHandler implements FragmentHandler {
-        private final boolean _loopback;
-        private final Publication _publication;
+        private final Publication _pubIpc; // null without IPC loopback
+        private final Publication _pubNet;
 
-        public RequestFragmentHandler(boolean loopback, Publication publication) {
-            _loopback = loopback;
-            _publication = publication;
+        public RequestFragmentHandler(Publication pubIpc, Publication pubNet) {
+            _pubIpc = pubIpc;
+            _pubNet = pubNet;
         }
 
         @Override
@@ -351,7 +359,7 @@ public class AeronSerializer implements PrestoSerializer {
 
         public void serialize(UnsafeBuffer buffer, int offset, int length) {
             HEADER_ENCODER.wrap(buffer, offset).seqNo(++_seqNo);
-            _pubHelper.offer(_loopback, _publication, buffer, offset, length);
+            _pubHelper.offer(_pubIpc, _pubNet, buffer, offset, length);
         }
     }
 

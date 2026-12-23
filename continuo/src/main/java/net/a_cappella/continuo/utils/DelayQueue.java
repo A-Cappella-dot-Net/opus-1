@@ -32,12 +32,14 @@ public class DelayQueue<T extends DelayedObj> {
     }
 
     public T add(long delayInMillis) {
-        int poolSize = _objPool.size();
         T obj;
-        if (poolSize<=0) {
+        // _objPool is shared: add() runs on the producer thread, take()/drain() on the consuming thread
+        synchronized (_objPool) {
+            int poolSize = _objPool.size();
+            obj = poolSize <= 0 ? null : _objPool.remove(poolSize - 1);
+        }
+        if (obj == null) {
             obj = (T) _clone.newInstance();
-        } else {
-            obj = _objPool.remove(poolSize-1);
         }
         obj.setDelay(delayInMillis);
         _queue.add(obj);
@@ -51,7 +53,13 @@ public class DelayQueue<T extends DelayedObj> {
     public void take(T container) throws InterruptedException {
         T obj = _queue.take();
         updateFrom(container, obj);
-        _objPool.add(obj);
+        release(obj);
+    }
+
+    private void release(T obj) {
+        synchronized (_objPool) {
+            _objPool.add(obj);
+        }
     }
 
     public void updateFrom(T dest, T src) {
@@ -64,7 +72,7 @@ public class DelayQueue<T extends DelayedObj> {
         do {
             obj = _queue.poll();
             if (obj!=null) {
-                _objPool.add(obj);
+                release(obj);
             } else {
                 break;
             }

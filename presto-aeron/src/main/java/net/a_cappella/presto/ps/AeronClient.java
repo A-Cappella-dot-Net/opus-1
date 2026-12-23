@@ -689,16 +689,7 @@ public class AeronClient extends CollectiveClient implements PrestoClient {
     }
 
     private int offer(Publication pubIpc, Publication pubMct, UnsafeBuffer buffer, int len) {
-        if (_useIpcLoopback) { // pubIpc!=null
-            if (pubMct.isConnected()) {
-                int res = _pubHelper.offer(true, pubIpc, buffer, 0, len);
-                return res | _pubHelper.offer(false, pubMct, buffer, 0, len);
-            } else {
-                return _pubHelper.offer(true, pubIpc, buffer, 0, len);
-            }
-        } else {
-            return _pubHelper.offer(false, pubMct, buffer, 0, len);
-        }
+        return _pubHelper.offer(pubIpc, pubMct, buffer, 0, len); // pubIpc is null without IPC loopback
     }
 
 
