@@ -17,8 +17,7 @@ hamcrest = "3.0"
 junit-bom = "5.13.3"
 cucumber-bom = "7.24.0"
 java-websocket = "1.5.3"
-jetty-server = "11.0.26"
-jetty-server-websocket = "11.0.26"
+jetty = "12.1.16"
 byte-buddy = "1.15.11"
 
 [libraries]
@@ -40,7 +39,7 @@ hamcrest = { module = "org.hamcrest:hamcrest", version.ref = "hamcrest" }
 junit-bom = { module = "org.junit:junit-bom", version.ref = "junit-bom" }
 cucumber-bom = { module = "io.cucumber:cucumber-bom", version.ref = "cucumber-bom" }
 java-websocket = { module = "org.java-websocket:Java-WebSocket", version.ref = "java-websocket" }
-jetty-server = { module = "org.eclipse.jetty:jetty-server", version.ref = "jetty-server" }
-jetty-server-websocket = { module = "org.eclipse.jetty.websocket:websocket-jetty-server", version.ref = "jetty-server-websocket" }
+jetty-server = { module = "org.eclipse.jetty:jetty-server", version.ref = "jetty" }
+jetty-server-websocket = { module = "org.eclipse.jetty.websocket:jetty-websocket-jetty-server", version.ref = "jetty" }
 byte-buddy = { module = "net.bytebuddy:byte-buddy", version.ref = "byte-buddy" }
 byte-buddy-agent  = { module = "net.bytebuddy:byte-buddy-agent", version.ref = "byte-buddy" }
