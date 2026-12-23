@@ -272,13 +272,19 @@ public class InternalTimerTest {
     }
 
     @Test
-    public void fineTuneDelayWaitsForEventTest() {
-        // an event about 50 ms ahead: waits for it (the 1s cap is not reached)
-        long nowNanos = java.time.LocalTime.now().toNanoOfDay();
-        long eventNanos = nowNanos + 50_000_000L;
-        long eventSeconds = eventNanos / SECOND + 1; // next whole second, at most ~1s ahead
-        long expectedWaitNanos = eventSeconds * SECOND - nowNanos;
-        long t0 = System.nanoTime();
+    public void fineTuneDelayWaitsForEventTest() throws InterruptedException {
+        // an event at the next whole second, 50 to 500 ms ahead: waits for it (well below the 1s cap)
+        long t0;
+        long nowNanos;
+        long expectedWaitNanos;
+        while (true) {
+            t0 = System.nanoTime(); // before reading the clock, so that a stall cannot shorten the measured wait
+            nowNanos = java.time.LocalTime.now().toNanoOfDay();
+            expectedWaitNanos = SECOND - nowNanos % SECOND;
+            if (expectedWaitNanos >= 50_000_000L && expectedWaitNanos <= 500_000_000L) break;
+            Thread.sleep(10);
+        }
+        long eventSeconds = nowNanos / SECOND + 1; // 86400 just before midnight: fineTuneDelay wraps it
         InternalTimer.fineTuneDelay(eventSeconds);
         long waited = System.nanoTime() - t0;
         // never earlier than the event, and not much later (generous upper bound for slow CI machines)
