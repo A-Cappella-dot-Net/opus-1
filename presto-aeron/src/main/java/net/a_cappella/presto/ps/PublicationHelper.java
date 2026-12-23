@@ -78,6 +78,24 @@ public class PublicationHelper {
         return res;
     }
 
+    /**
+     * Publishes a message to local subscribers over IPC and to remote ones over the network channel. Each leg is
+     * skipped when nothing is connected to it, e.g. there is no serializer on this machine, or there are no other
+     * machines. If neither is connected the IPC offer is still made, so that the failure gets logged and reported.
+     * <p>
+     * Subscribers do not receive the message twice as long as network loopback is disabled whenever IPC is in use.
+     *
+     * @param pubIpc the IPC publication, or null if IPC loopback is not in use
+     * @param pubMct the multicast publication
+     */
+    public int offer(Publication pubIpc, Publication pubMct, UnsafeBuffer buffer, int offset, int len) {
+        if (pubIpc == null) return offer(false, pubMct, buffer, offset, len);
+        if (!pubMct.isConnected()) return offer(true, pubIpc, buffer, offset, len);
+        if (!pubIpc.isConnected()) return offer(false, pubMct, buffer, offset, len);
+        int res = offer(true, pubIpc, buffer, offset, len);
+        return res | offer(false, pubMct, buffer, offset, len);
+    }
+
     public static boolean isPublished(int result) {
         return (result & (1<<8 | 1<<24)) == 0;
     }
