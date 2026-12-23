@@ -43,8 +43,8 @@ public class ProcessInfo {
             if (isEnvVarOfInterest(entry.getKey()))
                 log.info("ENV: " + entry.getKey() + "=" + entry.getValue());
 
-        log.info("JAVA VERSION: " + getJavaVersion());
-        log.info("VM VERSION: " + getVmVersion());
+        log.info("JAVA VENDOR: " + getJavaVendor());
+        log.info("JAVA VERSION: " + getJavaVendorVersion());
         for (String vmarg : getVmArgs()) {
             log.info("VM ARG: " + vmarg);
         }
@@ -69,8 +69,11 @@ public class ProcessInfo {
                         "Architecture: " + System.getProperty("os.arch") + ", " +
                         "Version: " + System.getProperty("os.version");
     }
-    private String getJavaVersion() {
-        return System.getProperty("java.version");
+    private String getJavaVendor() {
+        return System.getProperty("java.vendor");
+    }
+    private String getJavaVendorVersion() {
+        return System.getProperty("java.vendor.version");
     }
     private String getVmVersion() {
         return ManagementFactory.getRuntimeMXBean().getSpecVersion();

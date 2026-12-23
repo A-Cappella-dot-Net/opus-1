@@ -75,9 +75,29 @@ public class AeronDaemon extends CollectiveMember {
         _threadingMode = Utils.getThreadingMode(threadingMode, ThreadingMode.SHARED);
     }
 
-    private int _pinToCpu = 0;
-    public void setPinToCpu(String pinToCpu) {
-        _pinToCpu = net.a_cappella.continuo.utils.Utils.parseAsInt("pinToCpu", pinToCpu, _pinToCpu);
+    private int _pinSharedToCpu = 0;
+    public void setPinSharedToCpu(String pinSharedToCpu) {
+        _pinSharedToCpu = net.a_cappella.continuo.utils.Utils.parseAsInt("pinSharedToCpu", pinSharedToCpu, _pinSharedToCpu);
+    }
+
+    private int _pinConductorToCpu = 0;
+    public void setPinConductorToCpu(String pinConductorToCpu) {
+        _pinConductorToCpu = net.a_cappella.continuo.utils.Utils.parseAsInt("pinConductorToCpu", pinConductorToCpu, _pinConductorToCpu);
+    }
+
+    private int _pinSharedNetworkToCpu = 0;
+    public void setPinSharedNetworkToCpu(String pinSharedNetworkToCpu) {
+        _pinSharedNetworkToCpu = net.a_cappella.continuo.utils.Utils.parseAsInt("pinSharedNetworkToCpu", pinSharedNetworkToCpu, _pinSharedNetworkToCpu);
+    }
+
+    private int _pinSenderToCpu = 0;
+    public void setPinSenderToCpu(String pinSenderToCpu) {
+        _pinSenderToCpu = net.a_cappella.continuo.utils.Utils.parseAsInt("pinSenderToCpu", pinSenderToCpu, _pinSenderToCpu);
+    }
+
+    private int _pinReceiverToCpu = 0;
+    public void setPinReceiverToCpu(String pinReceiverToCpu) {
+        _pinReceiverToCpu = net.a_cappella.continuo.utils.Utils.parseAsInt("pinReceiverToCpu", pinReceiverToCpu, _pinReceiverToCpu);
     }
 
     @Override
@@ -100,16 +120,16 @@ public class AeronDaemon extends CollectiveMember {
             ctx.socketMulticastTtl(32);
 
             if (_threadingMode == ThreadingMode.SHARED) {
-                ctx.sharedThreadFactory(new PinnedThreadFactory("md-shared", _pinToCpu));
+                ctx.sharedThreadFactory(new PinnedThreadFactory("md-shared", _pinSharedToCpu));
             } else if (_threadingMode == ThreadingMode.SHARED_NETWORK) {
                 ctx
-                        .conductorThreadFactory(new PinnedThreadFactory("md-conductor", _pinToCpu))
-                        .sharedNetworkThreadFactory(new PinnedThreadFactory("md-shared-network", _pinToCpu-1));
+                        .conductorThreadFactory(new PinnedThreadFactory("md-conductor", _pinConductorToCpu))
+                        .sharedNetworkThreadFactory(new PinnedThreadFactory("md-shared-network", _pinSharedNetworkToCpu));
             } else { // DEDICATED
                 ctx
-                        .conductorThreadFactory(new PinnedThreadFactory("md-conductor", _pinToCpu))
-                        .senderThreadFactory(new PinnedThreadFactory("md-sender", _pinToCpu-1))
-                        .receiverThreadFactory(new PinnedThreadFactory("md-receiver", _pinToCpu-2));
+                        .conductorThreadFactory(new PinnedThreadFactory("md-conductor", _pinConductorToCpu))
+                        .senderThreadFactory(new PinnedThreadFactory("md-sender", _pinSenderToCpu))
+                        .receiverThreadFactory(new PinnedThreadFactory("md-receiver", _pinReceiverToCpu));
             }
 
             try (MediaDriver ignored = MediaDriver.launch(ctx)) {
