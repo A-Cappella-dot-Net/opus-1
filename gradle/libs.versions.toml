@@ -1,6 +1,6 @@
 [versions]
 apache-text = "1.14.0"
-guava = "33.4.5-jre" # 23.0
+guava = "33.8.0-jre" # 23.0
 gson = "2.10.1"
 spring-framework = "6.2.10"
 hdrhistogram = "2.2.2"
