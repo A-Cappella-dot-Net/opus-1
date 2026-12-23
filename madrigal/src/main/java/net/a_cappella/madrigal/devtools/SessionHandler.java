@@ -29,12 +29,11 @@ import net.a_cappella.madrigal.devtools.obj.DevToolsConstants;
 import net.a_cappella.madrigal.devtools.obj.WebSocketMsgCoder;
 import net.a_cappella.madrigal.devtools.obj.WebSocketMsgObj;
 import net.a_cappella.presto.ps.PrestoClient;
+import org.eclipse.jetty.websocket.api.Callback;
 import org.eclipse.jetty.websocket.api.Session;
-import org.eclipse.jetty.websocket.api.WebSocketListener;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
@@ -44,7 +43,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
-public class SessionHandler implements WebSocketListener {
+public class SessionHandler implements Session.Listener.AutoDemanding {
     private static final Logger log = LoggerFactory.getLogger(SessionHandler.class);
 
     private static final ObjectManager _objectManager = ObjectManager.getInstance();
@@ -137,7 +136,8 @@ public class SessionHandler implements WebSocketListener {
             try {
                 if (_session.isOpen()) {
                     log.trace("{} Sending ping", _remote);
-                    _session.getRemote().sendPing(keepalive);
+                    _session.sendPing(keepalive.duplicate(), Callback.from(() -> {},
+                            e -> log.error("{} Failed to send ping: {}", _remote, e.getMessage())));
                 }
             } catch (Exception e) {
                 log.error("{} Failed to send ping: {}", _remote, e.getMessage());
@@ -174,20 +174,21 @@ public class SessionHandler implements WebSocketListener {
     }
 
     @Override
-    public void onWebSocketConnect(Session session) {
+    public void onWebSocketOpen(Session session) {
         _session = session;
-        _host = ((InetSocketAddress) session.getRemoteAddress()).getHostName();
+        _host = ((InetSocketAddress) session.getRemoteSocketAddress()).getHostName();
         _handlersBySession.put(session, this);
-        _remote = session.getRemoteAddress().toString();
+        _remote = session.getRemoteSocketAddress().toString();
 
         log.info("{} New connection", _remote);
         start();
     }
 
     @Override
-    public void onWebSocketClose(int statusCode, String reason) {
+    public void onWebSocketClose(int statusCode, String reason, Callback callback) {
         log.info("{} Connection closed. User: {}, Status Code: {}, Reason: {}", _remote, _username, statusCode, reason);
         stop();
+        callback.succeed();
     }
 
     @Override
@@ -381,13 +382,14 @@ public class SessionHandler implements WebSocketListener {
 
     public void send(Map<String, Object> response) {
         log.debug("{} sending {}", _remote, response);
-        try {
-            if (_session != null && _session.isOpen()) {
-                _session.getRemote().sendString(_gsonOut.toJson(response));
-            }
-        } catch (IOException e) {
-            throw new RuntimeException(e);
+        if (_session != null && _session.isOpen()) {
+            sendText(_gsonOut.toJson(response));
         }
+    }
+
+    // Waits for the write, so that a slow client holds back the sender instead of queueing without limit.
+    private void sendText(String message) {
+        Callback.Completable.with(callback -> _session.sendText(message, callback)).join();
     }
 
     public void sendMessage(JsonObject jsonObject) {
@@ -396,12 +398,8 @@ public class SessionHandler implements WebSocketListener {
     public void sendMessage(JsonObject jsonObject, boolean logOp) {
         String message = jsonObject.toString();
         if (logOp) log.debug("{} sending {}", _remote, message);
-        try {
-            if (_session != null && _session.isOpen()) {
-                _session.getRemote().sendString(message);
-            }
-        } catch (IOException e) {
-            throw new RuntimeException(e);
+        if (_session != null && _session.isOpen()) {
+            sendText(message);
         }
     }
 

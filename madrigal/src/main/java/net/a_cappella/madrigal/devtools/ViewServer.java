@@ -18,11 +18,13 @@ package net.a_cappella.madrigal.devtools;
 
 import net.a_cappella.continuo.ShutdownHook;
 import net.a_cappella.presto.ps.PrestoClient;
+import org.eclipse.jetty.http.HttpHeader;
+import org.eclipse.jetty.http.HttpStatus;
+import org.eclipse.jetty.server.Response;
 import org.eclipse.jetty.server.Server;
-import org.eclipse.jetty.servlet.DefaultServlet;
-import org.eclipse.jetty.servlet.ServletContextHandler;
-import org.eclipse.jetty.servlet.ServletHolder;
-import org.eclipse.jetty.websocket.server.config.JettyWebSocketServletContainerInitializer;
+import org.eclipse.jetty.server.handler.ResourceHandler;
+import org.eclipse.jetty.util.resource.ResourceFactory;
+import org.eclipse.jetty.websocket.server.WebSocketUpgradeHandler;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -59,28 +61,26 @@ public class ViewServer {
                 () -> _tokenStore.entrySet().removeIf(e -> e.getValue().isExpired()),
                 30, 30, TimeUnit.SECONDS);
 
-        ServletContextHandler context = new ServletContextHandler(ServletContextHandler.SESSIONS);
-        context.setContextPath("/");
+        ResourceHandler staticFiles = new ResourceHandler();
+        staticFiles.setBaseResource(ResourceFactory.of(staticFiles)
+                .newResource(ViewServer.class.getClassLoader().getResource("static")));
+        staticFiles.setDirAllowed(false);
 
-        ServletHolder staticHolder = new ServletHolder("static", DefaultServlet.class);
-        staticHolder.setInitParameter("resourceBase",
-                ViewServer.class.getClassLoader().getResource("static").toExternalForm());
-        staticHolder.setInitParameter("dirAllowed", "false");
-        context.addServlet(staticHolder, "/");
+        WebSocketUpgradeHandler webSocket = WebSocketUpgradeHandler.from(_server, container ->
+                container.addMapping("/ws", (request, response, callback) -> {
+                    String origin = request.getHeaders().get(HttpHeader.ORIGIN);
+                    String host = request.getHeaders().get(HttpHeader.HOST);
+                    if (!isAllowedOrigin(origin, host)) {
+                        log.warn("Rejected WebSocket connection from origin '{}' (host '{}')", origin, host);
+                        Response.writeError(request, response, callback, HttpStatus.FORBIDDEN_403);
+                        return null;
+                    }
+                    return new SessionHandler(this);
+                }));
+        // requests that are not for /ws fall through to the static files
+        webSocket.setHandler(staticFiles);
 
-        JettyWebSocketServletContainerInitializer.configure(context, (servletContext, wsContainer) -> {
-            wsContainer.addMapping("/ws", (servletUpgradeRequest, servletUpgradeResponse) -> {
-                String origin = servletUpgradeRequest.getHeader("Origin");
-                String host = servletUpgradeRequest.getHeader("Host");
-                if (!isAllowedOrigin(origin, host)) {
-                    log.warn("Rejected WebSocket connection from origin '{}' (host '{}')", origin, host);
-                    return null;
-                }
-                return new SessionHandler(this);
-            });
-        });
-
-        _server.setHandler(context);
+        _server.setHandler(webSocket);
         _server.start();
         _server.join();
     }
