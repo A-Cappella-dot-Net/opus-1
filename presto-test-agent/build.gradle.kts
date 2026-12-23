@@ -1,3 +1,14 @@
+// The shadow plugin brings plexus-utils 4.0.2 and Log4j 2.24.1, which have known vulnerabilities. Drop this once a plugin release does not.
+buildscript {
+    dependencies {
+        constraints {
+            classpath("org.codehaus.plexus:plexus-utils:4.0.3")
+            classpath("org.apache.logging.log4j:log4j-core:2.25.5")
+            classpath("org.apache.logging.log4j:log4j-api:2.25.5")
+        }
+    }
+}
+
 plugins {
     id("buildlogic.java-library-conventions")
     id("com.gradleup.shadow") version "8.3.5"
