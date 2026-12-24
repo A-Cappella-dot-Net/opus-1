@@ -54,17 +54,10 @@ public class AeronSerializer implements PrestoSerializer {
     public void setMulticastChannel(String multicastChannel) {
         _multicastChannel = Utils.parseAsString("multicastChannel", multicastChannel, _multicastChannel);
     }
-    private String _unicastChannel = "aeron:udp?endpoint=localhost:40123";
-    public void setUnicastChannel(String unicastChannel) {
-        _unicastChannel = Utils.parseAsString("unicastChannel", unicastChannel, _unicastChannel);
-    }
 
     private String _channel = _multicastChannel;
     public void setChannelType(String channel) {
         switch (channel) {
-            case "unicast":
-                _channel = _unicastChannel;
-                break;
             case "multicast":
                 _channel = _multicastChannel;
                 break;

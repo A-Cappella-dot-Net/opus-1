@@ -34,7 +34,6 @@
 
         <property name="useIpcLoopback" value="${use.ipc.loopback}"/>
         <property name="multicastChannel" value="${multicast.channel}"/>
-        <property name="unicastChannel" value="${unicast.channel}"/>
         <property name="channelType" value="${channel.type}"/>
         <property name="pubStream" value="${pub.stream}"/>
         <property name="subStream" value="${sub.stream}"/>
