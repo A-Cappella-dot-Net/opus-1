@@ -16,16 +16,18 @@
 
 package net.a_cappella.continuo.utils;
 
+import org.HdrHistogram.Histogram;
 import org.HdrHistogram.SingleWriterRecorder;
 
 /**
  * Records one latency metric into a rolling window.
  *
- * <p>The first {@code warmup} values are discarded, then every {@code window} values a fresh, empty
- * histogram is flipped in and the accumulated interval is handed to a {@link StatsReporter} for
- * off-thread logging. The flip is done by {@code SingleWriterRecorder.getIntervalHistogram()}, which
- * returns a new histogram each call and coordinates with the recording thread via a WriterReaderPhaser,
- * so recording stays lock-free and there is no reuse hazard across the recorder and the reporter thread.
+ * <p>The first {@code warmup} values are discarded, then every {@code window} values the recording thread asks the
+ * {@link StatsReporter} to write the interval. The reporter thread does the flip itself
+ * ({@code SingleWriterRecorder.getIntervalHistogram}, which coordinates with the recording thread through a
+ * WriterReaderPhaser), so the recording thread, which calls {@link #record} before it sends the message on, never
+ * waits for it. The flip happens when the reporter gets to the request: a window can hold a few values more than
+ * {@code window}, and the next one correspondingly fewer. The two histograms used in turn are allocated up front.
  *
  * <p><b>Threading:</b> {@link #record} must be called from a single, consistent thread (the
  * {@code SingleWriter} contract). Different {@code LatencyRecorder} instances may use different threads.
@@ -37,8 +39,11 @@ public class LatencyRecorder {
     private final long _window;
     private final long _highestTrackableValue;
     private final SingleWriterRecorder _recorder;
+    private final StatsReporter.Sample _flipRequest;
 
     private long _count = 0; // only ever touched by the single recording thread
+
+    private Histogram _spare; // after construction, only ever touched by the reporter thread
 
     public LatencyRecorder(String name, StatsReporter reporter, long warmup, long window,
                            long highestTrackableValue, int numberOfSignificantValueDigits) {
@@ -48,6 +53,8 @@ public class LatencyRecorder {
         _window = window;
         _highestTrackableValue = highestTrackableValue;
         _recorder = new SingleWriterRecorder(highestTrackableValue, numberOfSignificantValueDigits);
+        _spare = _recorder.getIntervalHistogram(); // the second histogram, still empty
+        _flipRequest = reporter.newFlipRequest(this);
     }
 
     /** Record one sample (nanoseconds). Must be called from this recorder's single writer thread. */
@@ -63,12 +70,19 @@ public class LatencyRecorder {
         _recorder.recordValue(valueNanos);
 
         if ((n - _warmup) % _window == 0) {
-            _reporter.submit(_name, _recorder.getIntervalHistogram()); // flip empty in, hand old off
+            _reporter.requestFlip(_flipRequest);
         }
     }
 
     /** Emit whatever has accumulated in the current (partial) window. Safe to call from any thread. */
     public void flush() {
-        _reporter.submit(_name, _recorder.getIntervalHistogram());
+        _reporter.requestFlip(_flipRequest);
+    }
+
+    /** Flip the accumulated interval out and write it. Called on the reporter thread only. */
+    public void writeInterval() {
+        Histogram interval = _recorder.getIntervalHistogram(_spare);
+        _spare = interval;
+        _reporter.writeHistogram(_name, interval);
     }
 }

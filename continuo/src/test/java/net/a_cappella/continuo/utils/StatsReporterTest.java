@@ -20,9 +20,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.File;
+import java.nio.file.Files;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Random;
+import java.util.concurrent.TimeUnit;
 
 import org.HdrHistogram.EncodableHistogram;
 import org.HdrHistogram.Histogram;
@@ -88,6 +90,47 @@ public class StatsReporterTest {
             double expected = maxByTag.get(tag);
             assertEquals(expected, maxRead.get(tag), expected * 0.001, "max of " + tag);
         }
+    }
+
+    @Test
+    public void reusedHistogramsDoNotCarryOverSamples() throws Exception {
+        File dir = new File("build/recycle");
+        assertTrue(dir.isDirectory() || dir.mkdirs());
+        File hlog = new File(dir, "recycle-test.hlog");
+        StatsReporter reporter = new StatsReporter("TestStatsReporterRecycle", hlog);
+        LatencyRecorder recorder = new LatencyRecorder("d21", reporter, 0, 2, 200_000_000L, 3);
+
+        int windows = 6;
+        for (int w = 1; w <= windows; w++) {
+            recorder.record(1_000);
+            recorder.record(100_000 + w * 1_000_000L); // a different maximum in every window
+            awaitIntervals(hlog, w); // the reporter must have flipped this window before the next one starts
+        }
+        reporter.stop();
+
+        HistogramLogReader reader = new HistogramLogReader(hlog);
+        for (int w = 1; w <= windows; w++) {
+            Histogram h = (Histogram) reader.nextIntervalHistogram();
+            assertEquals(2, h.getTotalCount(), "count of window " + w);
+            double max = 100_000 + w * 1_000_000L;
+            assertEquals(max, h.getMaxValue(), max * 0.001, "max of window " + w);
+        }
+        reader.close();
+    }
+
+    /** Waits until the histogram log holds that many intervals. */
+    private static void awaitIntervals(File hlog, int intervals) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (Files.readAllLines(hlog.toPath()).stream().filter(l -> l.startsWith("Tag=")).count() < intervals) {
+            assertTrue(System.nanoTime() < deadline, "interval " + intervals + " was not written");
+            Thread.sleep(1);
+        }
+    }
+
+    @Test
+    public void parsesKernelCpuLists() {
+        assertEquals("{2, 3, 4, 5, 7}", StatsReporter.parseCpuList("2-5,7\n").toString());
+        assertEquals("{}", StatsReporter.parseCpuList("\n").toString());
     }
 
     @Test
