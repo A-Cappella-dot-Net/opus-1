@@ -20,9 +20,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.File;
+import java.nio.file.Files;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Random;
+import java.util.concurrent.TimeUnit;
 
 import org.HdrHistogram.EncodableHistogram;
 import org.HdrHistogram.Histogram;
@@ -102,7 +104,7 @@ public class StatsReporterTest {
         for (int w = 1; w <= windows; w++) {
             recorder.record(1_000);
             recorder.record(100_000 + w * 1_000_000L); // a different maximum in every window
-            Thread.sleep(20); // let the reporter flip the window before the next one starts
+            awaitIntervals(hlog, w); // the reporter must have flipped this window before the next one starts
         }
         reporter.stop();
 
@@ -114,6 +116,15 @@ public class StatsReporterTest {
             assertEquals(max, h.getMaxValue(), max * 0.001, "max of window " + w);
         }
         reader.close();
+    }
+
+    /** Waits until the histogram log holds that many intervals. */
+    private static void awaitIntervals(File hlog, int intervals) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (Files.readAllLines(hlog.toPath()).stream().filter(l -> l.startsWith("Tag=")).count() < intervals) {
+            assertTrue(System.nanoTime() < deadline, "interval " + intervals + " was not written");
+            Thread.sleep(1);
+        }
     }
 
     @Test
