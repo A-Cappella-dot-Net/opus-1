@@ -91,6 +91,38 @@ public class StatsReporterTest {
     }
 
     @Test
+    public void reusedHistogramsDoNotCarryOverSamples() throws Exception {
+        File dir = new File("build/recycle");
+        assertTrue(dir.isDirectory() || dir.mkdirs());
+        File hlog = new File(dir, "recycle-test.hlog");
+        StatsReporter reporter = new StatsReporter("TestStatsReporterRecycle", hlog);
+        LatencyRecorder recorder = new LatencyRecorder("d21", reporter, 0, 2, 200_000_000L, 3);
+
+        int windows = 6;
+        for (int w = 1; w <= windows; w++) {
+            recorder.record(1_000);
+            recorder.record(100_000 + w * 1_000_000L); // a different maximum in every window
+            Thread.sleep(20); // let the reporter flip the window before the next one starts
+        }
+        reporter.stop();
+
+        HistogramLogReader reader = new HistogramLogReader(hlog);
+        for (int w = 1; w <= windows; w++) {
+            Histogram h = (Histogram) reader.nextIntervalHistogram();
+            assertEquals(2, h.getTotalCount(), "count of window " + w);
+            double max = 100_000 + w * 1_000_000L;
+            assertEquals(max, h.getMaxValue(), max * 0.001, "max of window " + w);
+        }
+        reader.close();
+    }
+
+    @Test
+    public void parsesKernelCpuLists() {
+        assertEquals("{2, 3, 4, 5, 7}", StatsReporter.parseCpuList("2-5,7\n").toString());
+        assertEquals("{}", StatsReporter.parseCpuList("\n").toString());
+    }
+
+    @Test
     public void worksWithoutAHistogramLog() {
         StatsReporter reporter = new StatsReporter("TestStatsReporterNoLog", null);
         Histogram h = new Histogram(3_600_000_000_000L, 3);

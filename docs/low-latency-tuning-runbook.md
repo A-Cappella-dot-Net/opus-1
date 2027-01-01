@@ -874,6 +874,160 @@ Per run:
    **Decision (Dec 10):** in both scripts the percentile and latency-distribution graphs use post-warm-up samples only; including the
    warm-up in the percentile graph was tried and rolled back. Only the stability-over-time graphs show the warm-up.
 
+### Outliers in the `d1x` runs (2026-12-29 to 2027-01-01)
+
+Setting: all processes on duras (i7-9700, 7.5 GiB RAM), multicast over the stock NIC, no Onload; 3 h runs. Figures are
+from `tools/hlog-report.py` (warm-up excluded as it detects it; 11,000-20,000 samples per metric, so p99.99 and the
+maximum rest on one or two samples). `mm.drt` is not in the report by default: add `--metrics market-maker.drt`.
+
+**Conclusions**
+
+- **The histogram window flip ran on the measuring thread** and was the largest source of spikes. Every call site records
+  before it sends the message on, so the delay showed up in the next leg. Moving the flip to the reporter thread lowers
+  `mm.drt` p99.9 and `lh.d21` p99.99 at both heap sizes (`lh.d21` p99.9 clearly only at 400M); p99 and the median do not move.
+- **A 400M heap lowers p99** (`mm.drt` from about 135 to about 95 µs) **and p99.9**, and `mm.d10` p99.99 from about 220 to 100 µs.
+  Why is not known (see the open items).
+- **The published results were measured with the flip on the measuring thread**, so their high percentiles and maxima are
+  probably higher than the system itself would give.
+- Rest comparisons on p99 and p99.9, over several runs. p99.99 and max vary too much between identical runs.
+- Medians differ by several µs between identical runs (`mm.drt` p50 63-73 µs across the runs), so a median shift of that
+  size in one run means nothing. This also accounts for the higher `lh.d32` median first seen in `d1x-3` and `d1x-4`.
+
+| µs, range over the runs | 100M, flip on measuring thread (`d1x`, `-0`, `-00`, `-1`) | 100M, flip on reporter (`d1x-6*`) | 400M, flip on measuring thread (`d1x-2`, `-3`) | 400M, flip on reporter (`d1x-7*`) |
+|---|---|---|---|---|
+| mm.drt p50 | 63-71 | 64-73 | 64-71 | 63-72 |
+| mm.drt p99 | 126-182 | 134-137 | 92-103 | 92-100 |
+| mm.drt p99.9 | 266-336 | 237-262 | 279-297 | 163-204 |
+| mm.drt p99.99 | 393-442 | 284-405 | 400-422 | 255-421 |
+| mm.drt max | 478-623 | 328-930 | 414-517 | 265-427 |
+| lh.d21 p99 | 42-63 | 44-45 | 27-29 | 25-31 |
+| lh.d21 p99.9 | 96-159 | 89-96 | 109-142 | 75-84 |
+| lh.d21 p99.99 | 222-250 | 106-119 | 161-186 | 99-133 |
+| lh.d32 p99.9 | 58-66 | 42-65 | 56-65 | 40-47 |
+| mm.d10 p99.9 | 97-107 | 92-98 | 87-89 | 64-80 |
+| mm.d10 p99.99 | 171-221 | 220-227 | 129-145 | 100-105 |
+
+**Runs**
+
+| run | heap | histogram flip on | notes |
+|---|---|---|---|
+| `d1x` | 100M | measuring thread | the published run (2026-12-08) |
+| `d1x-0` | 100M | measuring thread | repeat of d1x |
+| `d1x-00` | 100M | measuring thread | repeat of d1x |
+| `d1x-1` | 100M | measuring thread | safepoint log, slow-sample record |
+| `d1x-2` | 400M | measuring thread | safepoint log, slow-sample record |
+| `d1x-3` | 400M | measuring thread | as d1x-2, plus reused histograms and unpinned reporter |
+| `d1x-4` | 400M | reporter thread | safepoint log, slow-sample record |
+| `d1x-5` | 400M | reporter thread | safepoint log |
+| `d1x-6` | 100M | reporter thread |  |
+| `d1x-66` | 100M | reporter thread | first called d1x-7 |
+| `d1x-666` | 100M | reporter thread |  |
+| `d1x-6666` | 100M | reporter thread |  |
+| `d1x-7` | 400M | reporter thread |  |
+| `d1x-77` | 400M | reporter thread |  |
+| `d1x-777` | 400M | reporter thread |  |
+| `d1x-7777` | 400M | reporter thread |  |
+
+Heap "100M" is `HEAP_SIZE=100M`, `SOFT_HEAP_SIZE=50M` (as committed in `common/bin/setenv.sh`); "400M" is 400M for both,
+set by editing that file for the run. From `d1x-3` on, the three stats reporters run on CPUs 0-1. From `d1x-6` on, GC
+logging is the plain `-Xlog:gc:file=` again.
+
+**All runs (µs)**
+
+| run | heap | mm.drt p50 | mm.drt p99 | mm.drt p99.9 | mm.drt p99.99 | mm.drt max |
+|---|---|---|---|---|---|---|
+| `d1x` | 100M | 62.6 | 126 | 266 | 428 | 623 |
+| `d1x-0` | 100M | 64.0 | 182 | 327 | 393 | 478 |
+| `d1x-00` | 100M | 70.8 | 133 | 336 | 442 | 506 |
+| `d1x-1` | 100M | 63.4 | 129 | 336 | 404 | 527 |
+| `d1x-2` | 400M | 63.8 | 92.3 | 279 | 400 | 414 |
+| `d1x-3` | 400M | 70.6 | 103 | 297 | 422 | 517 |
+| `d1x-4` | 400M | 69.1 | 95.1 | 169 | 252 | 253 |
+| `d1x-5` | 400M | 64.2 | 93.2 | 175 | 260 | 263 |
+| `d1x-6` | 100M | 64.1 | 135 | 242 | 335 | 411 |
+| `d1x-66` | 100M | 69.4 | 136 | 243 | 284 | 346 |
+| `d1x-666` | 100M | 72.6 | 137 | 237 | 301 | 328 |
+| `d1x-6666` | 100M | 63.9 | 134 | 262 | 405 | 930 |
+| `d1x-7` | 400M | 64.4 | 100 | 204 | 421 | 427 |
+| `d1x-77` | 400M | 64.6 | 95.8 | 180 | 262 | 265 |
+| `d1x-777` | 400M | 62.6 | 92.1 | 163 | 255 | 274 |
+| `d1x-7777` | 400M | 72.1 | 97.8 | 198 | 261 | 271 |
+
+| run | heap | lh.d21 p99 | lh.d21 p99.9 | lh.d21 p99.99 | lh.d32 p50 | lh.d32 p99.9 | lh.d32 p99.99 |
+|---|---|---|---|---|---|---|---|
+| `d1x` | 100M | 42.2 | 96.1 | 229 | 14.4 | 58.4 | 70.4 |
+| `d1x-0` | 100M | 62.9 | 119 | 246 | 15.2 | 58.7 | 77.1 |
+| `d1x-00` | 100M | 42.4 | 159 | 250 | 16.8 | 63.9 | 93.1 |
+| `d1x-1` | 100M | 42.1 | 106 | 222 | 15.0 | 65.9 | 173 |
+| `d1x-2` | 400M | 26.8 | 109 | 186 | 14.9 | 55.9 | 85.1 |
+| `d1x-3` | 400M | 29.2 | 142 | 161 | 16.9 | 65.4 | 145 |
+| `d1x-4` | 400M | 25.6 | 79.0 | 104 | 16.6 | 42.4 | 45.8 |
+| `d1x-5` | 400M | 26.7 | 77.1 | 106 | 14.9 | 41.0 | 53.7 |
+| `d1x-6` | 100M | 44.1 | 94.7 | 107 | 15.2 | 47.4 | 113 |
+| `d1x-66` | 100M | 45.0 | 96.1 | 106 | 16.5 | 45.3 | 146 |
+| `d1x-666` | 100M | 44.4 | 88.6 | 119 | 16.9 | 41.9 | 49.8 |
+| `d1x-6666` | 100M | 44.6 | 94.7 | 110 | 14.8 | 64.8 | 226 |
+| `d1x-7` | 400M | 30.6 | 84.2 | 133 | 15.3 | 46.7 | 118 |
+| `d1x-77` | 400M | 26.8 | 74.6 | 99.3 | 15.5 | 44.3 | 64.3 |
+| `d1x-777` | 400M | 25.3 | 77.6 | 101 | 14.8 | 40.4 | 47.6 |
+| `d1x-7777` | 400M | 26.4 | 80.1 | 99.1 | 17.3 | 45.2 | 79.4 |
+
+| run | heap | mm.d10 p99.9 | mm.d10 p99.99 | lh.d10 p99.9 | ex.d p99.9 | ex.d p99.99 |
+|---|---|---|---|---|---|---|
+| `d1x` | 100M | 97.3 | 198 | 14.9 | 16.9 | 34.0 |
+| `d1x-0` | 100M | 98.8 | 193 | 14.9 | 17.0 | 28.2 |
+| `d1x-00` | 100M | 107 | 171 | 12.4 | 11.8 | 28.2 |
+| `d1x-1` | 100M | 102 | 221 | 14.5 | 10.1 | 25.3 |
+| `d1x-2` | 400M | 89.2 | 145 | 12.4 | 7.0 | 17.6 |
+| `d1x-3` | 400M | 86.9 | 129 | 11.2 | 14.1 | 50.7 |
+| `d1x-4` | 400M | 70.6 | 96.7 | 10.9 | 6.4 | 22.1 |
+| `d1x-5` | 400M | 70.6 | 147 | 12.5 | 6.9 | 18.4 |
+| `d1x-6` | 100M | 91.8 | 220 | 14.3 | 30.4 | 65.7 |
+| `d1x-66` | 100M | 93.4 | 226 | 14.1 | 17.3 | 25.2 |
+| `d1x-666` | 100M | 94.1 | 223 | 13.9 | 14.1 | 26.0 |
+| `d1x-6666` | 100M | 98.1 | 227 | 14.5 | 29.4 | 77.4 |
+| `d1x-7` | 400M | 79.8 | 105 | 12.0 | 18.7 | 40.4 |
+| `d1x-77` | 400M | 64.1 | 101 | 11.3 | 6.9 | 24.3 |
+| `d1x-777` | 400M | 66.4 | 100 | 11.8 | 7.5 | 22.4 |
+| `d1x-7777` | 400M | 70.9 | 100 | 14.0 | 6.8 | 13.9 |
+
+**Everything we tried**
+
+| Tried | Runs | Result | Kept? |
+|---|---|---|---|
+| Safepoint logging (`-Xlog:async -Xlog:gc*,safepoint`) | `d1x-1` to `d1x-5` | safepoints are not a main cause | no, plain GC logging again |
+| Record every sample > 100 µs with its wall-clock time (`-slow.csv`) | `d1x-1` to `d1x-4` | showed the spikes at the window flips | no; git stash "record slow samples" |
+| Heap 400M instead of 100M | `d1x-2` on | better p99 and p99.9 | not committed; decide per run |
+| Heap 1G | first `d1x-2` attempt | does not fit: 9 JVMs swapped (2.6 GiB of swap), run discarded | no |
+| Reuse the histograms at each flip (`LatencyRecorder`) | `d1x-3` on | no change in the flip spikes by itself | yes |
+| Move `StatsReporter` off the pinned CPU it inherits (CPU 6 in the market maker) | `d1x-3` on | never measured on its own | yes (see below) |
+| Flip the histograms on the reporter thread | `d1x-4` on | fixes the largest spikes | yes |
+
+The unpinning was removed once and restored before any run without it. It is kept because the reporter now does the flip:
+on the CPU of the busy-spinning thread, waking it could delay the very message that completed the window (expected, not
+measured).
+
+**Checked with the slow-sample record (`d1x-1`, `d1x-2`, `d1x-4`; `ex.d` and GC logs also from the earlier `d6z` run)**
+
+| Checked | Result |
+|---|---|
+| Exchange processing | not the source of the large spikes (`d6z` `ex.d` max 25 µs) |
+| GC allocation stalls, time in GC (`d6z`) | no stalls; lh in a GC cycle 0.05% of the time |
+| Safepoints vs slow samples | only a few % of slow samples overlap one at 100M, none at 400M; none of those > 500 µs |
+| GC cycles vs slow samples | at most ~15% of slow samples end inside one |
+| Heap 100M vs 400M (`d1x-1` vs `d1x-2`) | samples > 100 µs 1104 to 548, > 200 µs 174 to 92; lh GC cycles 134 to 30 |
+| Window flip times vs slow samples (`d1x-1`, `d1x-2`) | 75-83% of samples > 400 µs within 50 ms of a flip |
+| `d1x-3` vs `d1x-2` (reuse + unpinned reporter) | > 200 µs 92 vs 92, > 400 µs 12 vs 16: flips still ~48% of > 200 µs |
+| `d1x-4` vs `d1x-3` (flip on reporter) | > 200 µs 92 to 33, > 400 µs 12 to 0, share of > 200 µs at a flip 48% to 3% |
+
+**Open**
+
+- Why the larger heap helps. Hypotheses, none tested: ZGC load-barrier work in the hot threads after a cycle, caches
+  displaced by the GC threads, per-thread handshakes (not logged). Hardware counters on the hot cores would tell.
+- A few large spikes are not at a flip and fall about 1 ms after a whole second (the four largest in `d1x-4`).
+- `d1x-6666` has one `mm.drt` sample of ~930 µs that coincides with an `lh.d32` sample of 815 µs; cause unknown.
+- A possible small median cost of the change: the ranges overlap. Alternating old and new builds would settle it.
+
 ## Notes / gotchas
 
 - `nohz_full` only keeps a core tickless with **≤1 runnable task**; two busy-spin
@@ -881,6 +1035,7 @@ Per run:
 - GC was never the STW culprit (ZGC STW ≤108 µs); the residual sub-ms tail on duras
   was safepoint time-to-safepoint. Cutting GC/safepoint frequency (bigger heap) is
   the next lever, separate from isolation.
+  Superseded for the `d1x` runs: see "Outliers in the `d1x` runs" (measurement flip and heap size, not safepoints).
 - `tsc=reliable` (from `network-latency`) is only safe on hosts whose TSCs are really
   synchronized (duras, single socket). On multi-socket scorilo the BIOS leaves a
   per-boot TSC offset between sockets that only the kernel's sync test repairs — see
